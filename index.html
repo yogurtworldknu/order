@@ -134,6 +134,17 @@ body.has-cart .admin-btn{bottom:calc(92px + var(--safe-b))}
 .grp.open .grp-b{display:block}
 .opt{display:flex; align-items:center; gap:10px; width:100%; min-height:46px; padding:10px 14px; text-align:left; border-top:1px solid var(--line2); font-size:14.5px; letter-spacing:-.2px}
 .opt:first-child{border-top:0}
+/* 다중 선택 토핑: 옵션 한 줄 + 선택 시 수량 스텝퍼(− 1 +) */
+.opt-row{display:flex; align-items:center; border-top:1px solid var(--line2)}
+.opt-row:first-child{border-top:0}
+.opt-row .opt{flex:1; min-width:0; width:auto; border-top:0}
+.opt-row.sel{background:var(--soft)}
+.opt-row.sel .opt{background:transparent}
+.stp{flex:none; display:none; align-items:center; gap:2px; margin-right:10px; padding:2px; background:#fff; border:1px solid var(--line); border-radius:12px}
+.opt-row.sel .stp{display:inline-flex}
+.stp .stb{width:32px; height:32px; border-radius:9px; background:#F0F3F8; font-size:17px; font-weight:800; line-height:1; display:grid; place-items:center; color:var(--ink)}
+.stp .stb:active{background:#E3EAF6}
+.stp .qv{min-width:22px; text-align:center; font-size:14px; font-weight:900}
 .opt .dot{flex:none; width:22px; height:22px; border-radius:50%; border:2px solid #C5CDDA; background:#fff; display:grid; place-items:center}
 .opt[aria-pressed="true"]{background:var(--soft)}
 .opt[aria-pressed="true"] .dot{border-color:var(--brand); background:var(--brand)}
@@ -400,7 +411,7 @@ function defaultSel(m){
   var s = {};
   groupsOf(m).forEach(function(g){
     if(g.single) s[g.key] = g.req ? 0 : -1;
-    else s[g.key] = [];
+    else s[g.key] = [];   // 다중 선택: 옵션 인덱스 배열, 같은 인덱스 반복 = 수량(optCounts 참고)
   });
   return s;
 }
@@ -420,6 +431,17 @@ function selCanon(m, sel){
     return [g.key, (Array.isArray(v) ? v.slice() : []).sort(function(a,b){ return a - b; })];
   }));
 }
+/* 다중 선택 그룹 sel[gk] = 옵션 인덱스 배열.
+   같은 인덱스가 N번 들어 있으면 수량 N (예: snack [14,14,30] -> 코코넛청크 ×2, 화이트펄).
+   인덱스 하나만 있으면 수량 1이라 예전 저장값([0, 6])과도 그대로 호환돼요. */
+function optCounts(arr){
+  var cnt = {}, out = [];
+  (Array.isArray(arr) ? arr : []).forEach(function(i){ cnt[i] = (cnt[i] || 0) + 1; });
+  Object.keys(cnt).map(Number).sort(function(a, b){ return a - b; }).forEach(function(i){ out.push({i: i, q: cnt[i]}); });
+  return out;
+}
+function isX2Opt(name){ return /x2배/.test(String(name || '')); }
+function optText(name, q){ return name + (q > 1 ? ' ×' + q : ''); }
 function optionSummary(m, sel){
   var lines = [];
   groupsOf(m).forEach(function(g){
@@ -431,10 +453,27 @@ function optionSummary(m, sel){
         else lines.push({k: g.title.replace(/\s*\(선택\)\s*$/, '').replace(/\s*선택$/, '').trim() || g.title, v: label});
       }
     } else if(Array.isArray(v) && v.length){
-      lines.push({k: g.title.replace(/\s*추가.*$/, '').trim() || g.title, v: v.map(function(i){ return g.opts[i][0]; }).join(', ')});
+      var txt = optCounts(v).map(function(c){ var o = g.opts[c.i]; return o ? optText(o[0], c.q) : ''; }).join(', ');
+      lines.push({k: g.title.replace(/\s*추가.*$/, '').trim() || g.title, v: txt});
     }
   });
   return lines;
+}
+/* 텔레그램 주문 알림·주문 확인서용: 옵션 하나당 한 줄(그룹명 없이 옵션 이름만), 수량이 2 이상이면 ' ×N' */
+function optionLines(m, sel){
+  var out = [];
+  groupsOf(m).forEach(function(g){
+    var v = sel[g.key];
+    if(g.single){
+      if(typeof v === 'number' && v >= 0 && g.opts[v]) out.push(g.opts[v][0]);
+    } else if(Array.isArray(v) && v.length){
+      optCounts(v).forEach(function(c){
+        var o = g.opts[c.i];
+        if(o) out.push(optText(o[0], c.q));
+      });
+    }
+  });
+  return out;
 }
 
 /* ---------- tabs & grid ---------- */
@@ -487,8 +526,20 @@ function grpHtml(g){
   var open = sheet.open[g.key] ? ' open' : '';
   var opts = g.opts.map(function(o, i){
     var pr = o[1] ? '<span class="op">+' + won(o[1]) + '</span>' : '';
-    return '<button type="button" class="opt" data-g="' + g.key + '" data-i="' + i + '" aria-pressed="false">' +
-      '<span class="dot"></span><span class="on">' + esc(o[0]) + '</span>' + pr + '</button>';
+    if(g.single){
+      return '<button type="button" class="opt" data-g="' + g.key + '" data-i="' + i + '" aria-pressed="false">' +
+        '<span class="dot"></span><span class="on">' + esc(o[0]) + '</span>' + pr + '</button>';
+    }
+    /* 다중 선택 토핑: 선택하면 오른쪽에 − 1 + 수량 스텝퍼. 이름에 'x2배'가 있는 옵션은 그 자체가 2배라 수량 고정(×1) */
+    var stp = isX2Opt(o[0]) ? '' :
+      '<span class="stp">' +
+        '<button type="button" class="stb" data-stp="-1" data-g="' + g.key + '" data-i="' + i + '" aria-label="수량 줄이기">−</button>' +
+        '<span class="qv" data-qv="' + i + '">1</span>' +
+        '<button type="button" class="stb" data-stp="1" data-g="' + g.key + '" data-i="' + i + '" aria-label="수량 늘리기">+</button>' +
+      '</span>';
+    return '<div class="opt-row" data-row="' + i + '">' +
+      '<button type="button" class="opt" data-g="' + g.key + '" data-i="' + i + '" aria-pressed="false">' +
+        '<span class="dot"></span><span class="on">' + esc(o[0]) + '</span>' + pr + '</button>' + stp + '</div>';
   }).join('');
   return '<section class="grp' + open + '" data-gk="' + g.key + '">' +
     '<button type="button" class="grp-h" data-gh="' + g.key + '" aria-expanded="' + (sheet.open[g.key] ? 'true' : 'false') + '">' +
@@ -550,6 +601,20 @@ function syncSheet(){
       var on = g.single ? (v === i) : (Array.isArray(v) && v.indexOf(i) >= 0);
       opts[i].setAttribute('aria-pressed', on ? 'true' : 'false');
     }
+    if(!g.single){
+      var cnts = {};
+      (Array.isArray(v) ? v : []).forEach(function(i){ cnts[i] = (cnts[i] || 0) + 1; });
+      var rows = grp.querySelectorAll('.opt-row');
+      for(var r = 0; r < rows.length; r++){
+        var idx = Number(rows[r].getAttribute('data-row'));
+        var q = cnts[idx] || 0;
+        rows[r].classList.toggle('sel', q > 0);
+        var qv = rows[r].querySelector('[data-qv]');
+        if(qv) qv.textContent = q > 0 ? q : 1;
+        var op = rows[r].querySelector('.op');
+        if(op && g.opts[idx][1]) op.textContent = '+' + won(g.opts[idx][1] * (q > 0 ? q : 1));
+      }
+    }
     var cnt = grp.querySelector('.cnt');
     if(cnt){
       if(!g.single && Array.isArray(v) && v.length){ cnt.textContent = v.length + '/' + g.max; cnt.classList.add('on'); }
@@ -592,13 +657,31 @@ function toggleOpt(gkey, i){
   } else {
     var arr = sheet.sel[g.key] || [];
     var at = arr.indexOf(i);
-    if(at >= 0){ arr.splice(at, 1); }
+    if(at >= 0){ arr = arr.filter(function(x){ return x !== i; }); }   // 선택 해제: 같은 옵션의 수량 전체 제거
     else {
       if(arr.length >= g.max){ toast('최대 ' + g.max + '개까지 선택할 수 있어요'); return; }
-      arr.push(i);
+      arr = arr.concat([i]);
     }
     sheet.sel[g.key] = arr;
   }
+  syncSheet();
+}
+/* 토핑 수량 스텝퍼(− 1 +). 최대 수량은 그룹 max(총 수량 기준), 'x2배' 옵션은 1 고정 */
+function stepOpt(gkey, i, dv){
+  var m = BYID[sheet.id];
+  var g = groupByKey(m, gkey);
+  if(!g || g.single || !g.opts[i]) return;
+  var arr = sheet.sel[g.key] || [];
+  var at = arr.indexOf(i);
+  if(dv > 0){
+    if(isX2Opt(g.opts[i][0])) return;
+    if(arr.length >= g.max){ toast('최대 ' + g.max + '개까지 선택할 수 있어요'); return; }
+    arr = arr.concat([i]);
+  } else {
+    if(at < 0) return;
+    arr = arr.slice(0, at).concat(arr.slice(at + 1));                // 한 개만 빼기(0개가 되면 선택 해제)
+  }
+  sheet.sel[g.key] = arr;
   syncSheet();
 }
 function addToCart(){
@@ -718,7 +801,7 @@ function buildOrderPayload(no){
         qty: l.qty,
         unit: l.unit,
         amount: l.unit * l.qty,
-        options: optionSummary(m, l.sel).map(function(o){ return o.k + ': ' + o.v; })
+        options: optionLines(m, l.sel)
       };
     })
   };
@@ -761,12 +844,12 @@ function renderReceipt(){
   var serveIn = state.serve === 'in';
   var items = state.cart.map(function(l){
     var m = BYID[l.id];
-    var summ = optionSummary(m, l.sel).map(function(o){ return esc(o.k) + ': ' + esc(o.v); }).join(' · ');
+    var lines = optionLines(m, l.sel);
     return '<div class="rc-item">' +
       '<div class="rc-row"><span class="rc-q">' + l.qty + '×</span>' +
         '<span class="rc-nm">' + esc(m.name) + '</span>' +
         '<span class="rc-amt">' + won(l.unit * l.qty) + '</span></div>' +
-      (summ ? '<div class="rc-opts">' + summ + '</div>' : '') +
+      (lines.length ? '<div class="rc-opts">' + lines.map(esc).join('<br>') + '</div>' : '') +
       (l.qty > 1 ? '<div class="rc-unit">개당 ' + won(l.unit) + '</div>' : '') +
     '</div>';
   }).join('');
@@ -877,8 +960,9 @@ el.doneBtn.addEventListener('click', finishReceipt);
 
 el.sheetWrap.addEventListener('click', function(e){
   if(e.target === el.sheetWrap){ closeSheet(); return; }
-  var t = e.target.closest ? e.target.closest('[data-act],[data-g],[data-gh]') : null;
+  var t = e.target.closest ? e.target.closest('[data-act],[data-g],[data-gh],[data-stp]') : null;
   if(!t) return;
+  if(t.hasAttribute('data-stp')){ stepOpt(t.getAttribute('data-g'), Number(t.getAttribute('data-i')), Number(t.getAttribute('data-stp'))); return; }
   if(t.hasAttribute('data-g')){ toggleOpt(t.getAttribute('data-g'), Number(t.getAttribute('data-i'))); return; }
   if(t.hasAttribute('data-gh')){
     var gk = t.getAttribute('data-gh');
@@ -923,10 +1007,11 @@ if(state.orderNo !== null && !state.cart.length) { state.orderNo = null; persist
 /* debug/test hook (does not affect UI) */
 if (typeof window !== 'undefined') {
   window.__YW = {state: state, BYID: BYID, groupsOf: groupsOf, defaultSel: defaultSel, unitPrice: unitPrice,
-    selCanon: selCanon, optionSummary: optionSummary, openSheet: openSheet, toggleOpt: toggleOpt,
+    selCanon: selCanon, optionSummary: optionSummary, optionLines: optionLines, optCounts: optCounts,
+    openSheet: openSheet, toggleOpt: toggleOpt, stepOpt: stepOpt,
     addToCart: addToCart, makeReceipt: makeReceipt, finishReceipt: finishReceipt, editReceipt: editReceipt,
     getCounter: getCounter, cartTotal: cartTotal, cartCount: cartCount, sheet: function(){ return sheet; },
-    sendOrderWebhook: sendOrderWebhook, buildOrderPayload: buildOrderPayload, toggleOpt: toggleOpt};
+    sendOrderWebhook: sendOrderWebhook, buildOrderPayload: buildOrderPayload};
 }
 
 })();

@@ -331,10 +331,11 @@ var CNT_KEY = 'yw_kiosk_counter_v1';
 
 /* ---------- 주문 알림 웹훅 (선택 훅) ----------
    기본은 빈 문자열 = 꺼짐. 빈 값이면 예전처럼 로컬 주문번호(#01) 확인서만 바로 띄워요.
-   나중에 텔레그램 주문 알림을 붙일 때: Cloudflare Worker 같은 endpoint URL만 여기에 넣으면
-   주문 확인서가 처음 만들어질 때 주문 내용이 POST(text/plain JSON)로 한 번 전송돼요.
-   주의: 이 파일은 공개 웹페이지예요. 봇 토큰·비밀번호 같은 비밀값은 절대 여기에 넣지 말고 서버(Worker) 쪽에만 둬요. */
-var ORDER_WEBHOOK_URL = "";
+   텔레그램 주문 알림: Google Apps Script 중계기(요거트월드 경북대점 주문 릴레이) URL.
+   주문 확인서가 처음 만들어질 때 주문 내용이 POST(text/plain JSON)로 한 번 전송되고,
+   중계기(Apps Script)가 텔레그램으로 알림을 보내요.
+   주의: 이 파일은 공개 웹페이지예요. 봇 토큰·비밀번호 같은 비밀값은 절대 여기에 넣지 말고 중계기 쪽에만 둬요. */
+var ORDER_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbxgCM3mbkEOO9agK8pVIQ50t-FAeZd1AeLQ8TybOIDuxwSlmV73mhliqTnvuTavc_ML1w/exec";
 
 function load(k, d){ try{ var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } }
 function save(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
